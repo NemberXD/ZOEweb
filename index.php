@@ -30,12 +30,18 @@ include 'menu.php';
             color: var(--text-dark);
             margin: 0;
             padding: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
         }
 
         .container {
             padding: 40px 20px;
             max-width: 1200px;
             margin: 0 auto;
+            flex: 1;
+            width: 100%;
+            box-sizing: border-box;
         }
 
         .welcome-section {

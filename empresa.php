@@ -57,6 +57,10 @@ try {
                 }
             }
 
+            // Normalización exigida por el SRI (3 dígitos rellenados con ceros a la izquierda)
+            $establecimiento = str_pad(preg_replace('/\D/', '', $_POST['establecimiento'] ?? '1'), 3, '0', STR_PAD_LEFT);
+            $punto_emision = str_pad(preg_replace('/\D/', '', $_POST['punto_emision'] ?? '1'), 3, '0', STR_PAD_LEFT);
+
             $sql = "UPDATE empresa SET 
                     nombre_titular = ?, 
                     nombre_empresa = ?, 
@@ -71,6 +75,8 @@ try {
                     imagen_nombre = ?, 
                     ruta_imagen = ?, 
                     obliga_contabilidad = ?, 
+                    establecimiento = ?, 
+                    punto_emision = ?, 
                     punto_venta = ?, 
                     inicio_actividades = ? 
                     WHERE id_empresa = ?";
@@ -90,10 +96,13 @@ try {
                 $imagen_nombre, 
                 $ruta_imagen,
                 $_POST['obliga_contabilidad'], 
+                $establecimiento, 
+                $punto_emision, 
                 $_POST['punto_venta'], 
                 $_POST['inicio_activities'], 
                 $id_empresa
             ]);
+
             $mensaje_exito = "Configuración de la empresa guardada exitosamente.";
         }
 
@@ -284,6 +293,18 @@ if (file_exists('menu.php')) { include_once 'menu.php'; }
                     </select>
                 </div>
 
+                <!-- Campos SRI: Establecimiento y Punto de Emisión -->
+                <div>
+                    <label>Establecimiento SRI (3 dígitos)</label>
+                    <input type="text" name="establecimiento" class="form-control" maxlength="3" pattern="[0-9]{3}" placeholder="001" value="<?= htmlspecialchars(str_pad($empresa['establecimiento'] ?? '001', 3, '0', STR_PAD_LEFT)) ?>" required>
+                    <span class="field-desc">Ej: 001 (Matriz / Sucursal)</span>
+                </div>
+                <div>
+                    <label>Punto de Emisión SRI (3 dígitos)</label>
+                    <input type="text" name="punto_emision" class="form-control" maxlength="3" pattern="[0-9]{3}" placeholder="001" value="<?= htmlspecialchars(str_pad($empresa['punto_emision'] ?? '001', 3, '0', STR_PAD_LEFT)) ?>" required>
+                    <span class="field-desc">Ej: 001 (Caja / Punto Venta)</span>
+                </div>
+
                 <div class="full">
                     <label>Dirección Matriz</label>
                     <input type="text" name="direccion" class="form-control" value="<?= htmlspecialchars($empresa['direccion'] ?? '') ?>">
@@ -318,7 +339,7 @@ if (file_exists('menu.php')) { include_once 'menu.php'; }
                 </div>
 
                 <div>
-                    <label>Punto de Venta (Emisión)</label>
+                    <label>ID Punto Venta (Interno)</label>
                     <input type="number" name="punto_venta" class="form-control" value="<?= htmlspecialchars($empresa['punto_venta'] ?? '1') ?>">
                 </div>
                 <div>

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<factura xmlns="http://www.sri.gob.ec/sri/41" id="comprobante" version="2.0.0">
+  <infoTributaria>
+    <ambiente>1</ambiente>
+    <tipoEmision>1</tipoEmision>
+    <razonSocial>EMPRESA</razonSocial>
+    <nombreComercial>EMPRESA</nombreComercial>
+    <ruc>1721928461001</ruc>
+    <claveAcceso>1808202601172192846100110010010000000081915338410</claveAcceso>
+    <codDoc>01</codDoc>
+    <estab>001</estab>
+    <ptoEmi>001</ptoEmi>
+    <secuencial>000000008</secuencial>
+    <dirMatriz>Dirección Matriz</dirMatriz>
+  </infoTributaria>
+  <infoFactura>
+    <fechaEmision>18/08/2026</fechaEmision>
+    <dirEstablecimiento>Dirección</dirEstablecimiento>
+    <tipoIdentificacionComprador>05</tipoIdentificacionComprador>
+    <identificacionComprador>9999999999</identificacionComprador>
+    <razonSocialComprador>CONSUMIDOR FINAL</razonSocialComprador>
+    <correoComprador>sin-correo@consumidor.final</correoComprador>
+    <totalSinImpuestos>8.70</totalSinImpuestos>
+    <totalConImpuestos>
+      <totalImpuesto>
+        <codigo>2</codigo>
+        <codigoPorcentaje>4</codigoPorcentaje>
+        <tarifa>15.00</tarifa>
+        <baseImponible>8.70</baseImponible>
+        <valor>1.30</valor>
+      </totalImpuesto>
+    </totalConImpuestos>
+    <importeTotal>10.00</importeTotal>
+    <moneda>DOLAR</moneda>
+    <pagos>
+      <pago>
+        <formaPago>01</formaPago>
+        <total>10.00</total>
+        <plazo>0</plazo>
+        <unidadTiempo/>
+      </pago>
+    </pagos>
+  </infoFactura>
+  <detalles>
+    <detalle>
+      <codigoPrincipal>1</codigoPrincipal>
+      <descripcion>EJEMPLO</descripcion>
+      <cantidad>1.00</cantidad>
+      <precioUnitario>8.70</precioUnitario>
+      <precioTotalSinImpuesto>8.70</precioTotalSinImpuesto>
+      <impuestos>
+        <impuesto>
+          <codigo>2</codigo>
+          <codigoPorcentaje>4</codigoPorcentaje>
+          <tarifa>15.00</tarifa>
+          <baseImponible>8.70</baseImponible>
+          <valor>1.30</valor>
+        </impuesto>
+      </impuestos>
+    </detalle>
+  </detalles>
+  <infoAdicional>
+    <campoAdicional nombre="Observaciones"/>
+  </infoAdicional>
+  <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+    <ds:SignedInfo>
+      <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
+      <ds:SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>
+      <ds:Reference URI="">
+        <ds:Transforms>
+          <ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
+        </ds:Transforms>
+        <ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>
+        <ds:DigestValue>u/PAsjJCxwSS4riYz5c+whVdLyU=</ds:DigestValue>
+      </ds:Reference>
+    </ds:SignedInfo>
+    <ds:SignatureValue>jEolEIwQjSYlZaD+lR5Mwk1eP23zboTb/MR3T25SuNWhSafy9stmNfFaKrmcaYgmmUEBTHyhdK1OWKbiFirA8gxSsZbCmZGBBWao3mNUQNN7KHYnQ/Wd9u2wCY/S+5WdqYGAZAzbN4LX2Eiomz0H6CY8TwMqJ3IhAgtMcIcIIHMfJxKk4gKisYln13gYbHXVNrUnZaP0I/SGl/Munf7oY1ewLO0xPXlN/QttLZXj4ueHFxLdQdfWZLq8nDxu0FB3YK/y60N6Kcl5NE/7/41BMUDFNEXnmP9NeLma2+C4sgt0WluL3X2pjO56g3JrcUYcWuHwhZttNZr/87YV/btUpg==</ds:SignatureValue>
+    <ds:KeyInfo>
+      <ds:X509Data>
+        <ds:X509Certificate>1</ds:X509Certificate>
+      </ds:X509Data>
+    </ds:KeyInfo>
+  </ds:Signature>
+</factura>

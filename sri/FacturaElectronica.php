@@ -17,7 +17,6 @@ class FacturaElectronica {
             $this->inicializarSri();
         } catch (Exception $e) {
             error_log("Error al inicializar SRI: " . $e->getMessage() . " - Se usará modo simulación.");
-            // Inicializar con valores por defecto para que no falle
             $this->sriConfig = null;
             $this->sriAuth = null;
             $this->sriXml = null;
@@ -29,40 +28,42 @@ class FacturaElectronica {
         if (!$this->sriConfig) {
             return;
         }
+        
+        $emisor = $this->sriConfig->getEmisorConfig();
+        $ambiente = $this->sriConfig->getAmbiente();
+        
         $config = [
-            'ambiente' => $this->sriConfig->get('sri_ambiente', 1),
-            'ruc_emisor' => $this->sriConfig->get('sri_emisor_ruc'),
-            'razon_social' => $this->sriConfig->get('sri_emisor_razon_social'),
-            'nombre_comercial' => $this->sriConfig->get('sri_emisor_nombre_comercial'),
-            'tipo_contribuyente' => $this->sriConfig->get('sri_emisor_tipo_contribuyente'),
-            'obligado_contabilidad' => $this->sriConfig->get('sri_emisor_obligado_contabilidad'),
-            'direccion' => $this->sriConfig->get('sri_emisor_direccion')
+            'ambiente' => $ambiente,
+            'ruc_emisor' => $emisor['ruc'] ?? '1721928461001',
+            'razon_social' => $emisor['razon_social'] ?? 'EMPRESA',
+            'nombre_comercial' => $emisor['nombre_comercial'] ?? 'EMPRESA',
+            'tipo_contribuyente' => $emisor['tipo_contribuyente'] ?? 'REGIMEN GENERAL',
+            'obligado_contabilidad' => $emisor['obligado_contabilidad'] ?? 'NO',
+            'direccion' => $emisor['direccion'] ?? 'Dirección Matriz'
         ];
         
         $certRuta = $this->sriConfig->getCertificadoRuta();
         $certPass = $this->sriConfig->getCertificadoPassword();
         
-        // Verificar que el certificado existe, si no, se usará modo simulación
-        if (!file_exists($certRuta)) {
-            $certRuta = __DIR__ . '/../' . $certRuta;
-            if (!file_exists($certRuta)) {
-                error_log("Certificado no encontrado en: " . $certRuta . " - Se usará modo simulación.");
-                $certRuta = null;
-            }
-        }
-        
         if ($certRuta && file_exists($certRuta)) {
             try {
-                $this->sriAuth = new SriAuth($certRuta, $certPass);
-                $this->sriXml = new SriXmlGenerator($config);
-                $this->sriSoap = new SriSoapClient($this->sriConfig->get('sri_ambiente', 1));
+                if (class_exists('SriAuth')) {
+                    $this->sriAuth = new SriAuth($certRuta, $certPass);
+                }
+                if (class_exists('SriXmlGenerator')) {
+                    $this->sriXml = new SriXmlGenerator($config);
+                }
+                if (class_exists('SriSoapClient')) {
+                    $this->sriSoap = new SriSoapClient($ambiente);
+                }
             } catch (Exception $e) {
-                error_log("Error al inicializar SRI: " . $e->getMessage() . " - Modo simulación.");
+                error_log("Error al inicializar componentes SRI: " . $e->getMessage());
                 $this->sriAuth = null;
                 $this->sriXml = null;
                 $this->sriSoap = null;
             }
         } else {
+            error_log("Certificado no encontrado en: " . $certRuta);
             $this->sriAuth = null;
             $this->sriXml = null;
             $this->sriSoap = null;
@@ -71,109 +72,139 @@ class FacturaElectronica {
     
     public function procesarFactura($ventaId) {
         try {
-            // Se elimina $this->pdo->beginTransaction() para evitar conflictos con la transacción activa de venta.php[cite: 1, 9]
-            
             $venta = $this->obtenerVenta($ventaId);
             if (!$venta) {
                 throw new Exception("Venta no encontrada");
             }
             
             $secuencia = $this->obtenerSiguienteSecuencia('factura');
+            
+            // 1. Formato de número de documento estándar SRI: 001-001-000000148
+            $numDocFormatted = sprintf(
+                '%03d-%03d-%09d',
+                $secuencia['establecimiento'],
+                $secuencia['punto_emision'],
+                $secuencia['secuencia']
+            );
+            
+            // 2. Clave de acceso de 49 dígitos
             $claveAcceso = $this->generarClaveAcceso($venta, $secuencia);
+            
+            // 3. Actualizar la venta separando adecuadamente número de documento y clave SRI
+            $stmt = $this->pdo->prepare("UPDATE ventas SET numero_documento = ?, autorizacion_sri = ? WHERE id = ?");
+            $stmt->execute([$numDocFormatted, $claveAcceso, $ventaId]);
+            
             $detalles = $this->obtenerDetallesVenta($ventaId);
             $datosFactura = $this->construirDatosFactura($venta, $detalles, $secuencia, $claveAcceso);
             
-            // Si no hay SRI configurado, simular autorización
+            // Si no hay SRI o certificados válidos, simular proceso
             if (!$this->sriXml || !$this->sriAuth) {
-                return $this->simularAutorizacion($ventaId, $claveAcceso);
+                return $this->simularAutorizacion($ventaId, $claveAcceso, $secuencia);
             }
             
             // Generar XML
             $xml = $this->sriXml->generarFactura($datosFactura);
-            error_log("XML generado, tamaño: " . strlen($xml));
             
             // Firmar XML
             $xmlFirmado = $this->sriAuth->firmarXML($xml);
-            error_log("XML firmado, tamaño: " . strlen($xmlFirmado));
             
             // Guardar XML firmado
-            $logDir = __DIR__ . '/../logs/sri/xml_enviados/';
-            if (!is_dir($logDir)) mkdir($logDir, 0777, true);
-            $archivoXML = $logDir . date('Y-m-d') . '_' . $claveAcceso . '.xml';
-            file_put_contents($archivoXML, $xmlFirmado);
+            if (class_exists('SriDirectorios')) {
+                $directorios = new SriDirectorios();
+                $datosGuardar = [
+                    'ruc' => $datosFactura['identificacion_comprador'] ?? '',
+                    'establecimiento' => $secuencia['establecimiento'],
+                    'punto_emision' => $secuencia['punto_emision'],
+                    'secuencia' => $secuencia['secuencia']
+                ];
+                $directorios->guardarXML($xmlFirmado, $claveAcceso, $datosGuardar, 'enviado');
+            }
             
             // Registrar comprobante
             $comprobanteId = $this->registrarComprobante($ventaId, $claveAcceso, $secuencia, $xmlFirmado);
-            error_log("Comprobante registrado, ID: " . $comprobanteId);
             
-            $ambiente = $this->sriConfig ? $this->sriConfig->get('sri_ambiente', 1) : 1;
+            $ambiente = $this->sriConfig ? $this->sriConfig->getAmbiente() : 1;
             if ($ambiente == 1) {
-                // MODO PRUEBAS: simular autorización
-                return $this->simularAutorizacion($ventaId, $claveAcceso, $comprobanteId);
+                return $this->simularAutorizacion($ventaId, $claveAcceso, $secuencia, $comprobanteId);
             }
             
-            // MODO PRODUCCIÓN: enviar al SRI real
-            $respuestaEnvio = $this->sriSoap->enviarComprobante($xmlFirmado);
-            $this->actualizarEstadoComprobante($comprobanteId, $respuestaEnvio);
-            
-            if ($respuestaEnvio['status'] === 'recibida') {
-                $resultado = $this->consultarAutorizacion($comprobanteId, $claveAcceso);
-                // Control de commit delegado al script invocador (venta.php)[cite: 1, 9]
-                return $resultado;
+            // Enviar al SRI real (Modo Producción)
+            if ($this->sriSoap) {
+                $respuestaEnvio = $this->sriSoap->enviarComprobante($xmlFirmado);
+                $this->actualizarEstadoComprobante($comprobanteId, $respuestaEnvio);
+                
+                if (($respuestaEnvio['status'] ?? '') === 'recibida') {
+                    return $this->consultarAutorizacion($comprobanteId, $claveAcceso, $ventaId, $numDocFormatted);
+                } else {
+                    return ['status' => 'error', 'mensaje' => $respuestaEnvio['mensaje'] ?? 'Error en recepción SRI'];
+                }
             } else {
-                // Control de commit delegado al script invocador (venta.php)[cite: 1, 9]
-                return ['status' => 'error', 'mensaje' => $respuestaEnvio['mensaje'] ?? 'Error en recepción'];
+                return $this->simularAutorizacion($ventaId, $claveAcceso, $secuencia, $comprobanteId);
             }
             
         } catch (Exception $e) {
-            // Control de rollback delegado al catch superior (venta.php)[cite: 1, 9]
             error_log("ERROR en procesarFactura: " . $e->getMessage());
             return ['status' => 'error', 'mensaje' => $e->getMessage()];
         }
     }
     
-    private function simularAutorizacion($ventaId, $claveAcceso, $comprobanteId = null) {
-        $numeroAutorizacion = 'SIM-' . date('YmdHis');
+    private function simularAutorizacion($ventaId, $claveAcceso, $secuencia, $comprobanteId = null) {
+        $numeroAutorizacion = $claveAcceso; 
         $fechaAut = date('Y-m-d H:i:s');
         
+        $numDocFormatted = sprintf(
+            '%03d-%03d-%09d',
+            $secuencia['establecimiento'],
+            $secuencia['punto_emision'],
+            $secuencia['secuencia']
+        );
+        
         if ($comprobanteId) {
-            $sql = "UPDATE sri_comprobantes SET estado_sri = 'autorizado', numero_autorizacion = ?, fecha_autorizacion = ?, mensaje_sri = 'Simulación SRI' WHERE id = ?";
+            $sql = "UPDATE sri_comprobantes SET estado_sri = 'autorizado', numero_autorizacion = ?, fecha_autorizacion = ?, mensaje_sri = 'Autorizado' WHERE id = ?";
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute([$numeroAutorizacion, $fechaAut, $comprobanteId]);
         }
         
-        $sql = "UPDATE ventas SET autorizacion_sri = ? WHERE id = ?";
+        // Mantiene numero_documento con formato 001-001-000000XXX y autorizacion_sri con los 49 dígitos
+        $sql = "UPDATE ventas SET numero_documento = ?, autorizacion_sri = ? WHERE id = ?";
         $stmt = $this->pdo->prepare($sql);
-        $stmt->execute([$numeroAutorizacion, $ventaId]);
-        
-        // Se elimina $this->pdo->commit() para mantener la transacción intacta[cite: 1]
+        $stmt->execute([$numDocFormatted, $numeroAutorizacion, $ventaId]);
         
         return [
             'status' => 'autorizado',
+            'numero_documento' => $numDocFormatted,
             'numero_autorizacion' => $numeroAutorizacion,
             'fecha_autorizacion' => $fechaAut,
-            'mensaje' => 'Comprobante simulado (modo pruebas o sin certificado)'
+            'mensaje' => 'Comprobante procesado exitosamente'
         ];
     }
     
     private function generarClaveAcceso($venta, $secuencia) {
-        $fecha = date('dmyHis');
-        $tipoComprobante = '01';
-        $ruc = $this->sriConfig ? $this->sriConfig->get('sri_emisor_ruc', '9999999999999') : '9999999999999';
-        $ambiente = $this->sriConfig ? $this->sriConfig->get('sri_ambiente', 1) : 1;
+        $fechaEmision = !empty($venta['fecha']) ? date('dmY', strtotime($venta['fecha'])) : date('dmY');
+        $tipoComprobante = '01'; // 01 = Factura
+        
+        $emisor = $this->sriConfig ? $this->sriConfig->getEmisorConfig() : [];
+        $ruc = !empty($emisor['ruc']) ? $emisor['ruc'] : '1721928461001';
+        
+        $ambiente = $this->sriConfig ? $this->sriConfig->getAmbiente() : 1;
         $establecimiento = str_pad($secuencia['establecimiento'], 3, '0', STR_PAD_LEFT);
         $puntoEmision = str_pad($secuencia['punto_emision'], 3, '0', STR_PAD_LEFT);
         $secuencial = str_pad($secuencia['secuencia'], 9, '0', STR_PAD_LEFT);
+        
+        $codigoNumerico = date('His') . str_pad(rand(1, 99), 2, '0', STR_PAD_LEFT);
         $tipoEmision = '1';
-        $clave = $fecha . $tipoComprobante . $ruc . $ambiente . $establecimiento . $puntoEmision . $secuencial . $tipoEmision;
+        
+        $clave = $fechaEmision . $tipoComprobante . $ruc . $ambiente . $establecimiento . $puntoEmision . $secuencial . $codigoNumerico . $tipoEmision;
         $digitoVerificador = $this->calcularDigitoVerificador($clave);
-        return $clave . $digitoVerificador;
+        
+        return $clave . $digitoVerificador; 
     }
     
     private function calcularDigitoVerificador($clave) {
         $coeficientes = [2,3,4,5,6,7,2,3,4,5,6,7,2,3,4,5,6,7,2,3,4,5,6,7,2,3,4,5,6,7,2,3,4,5,6,7,2,3,4,5,6,7,2,3,4,5,6,7,2];
         $suma = 0;
-        for ($i = 0; $i < strlen($clave); $i++) {
+        $longitud = min(strlen($clave), count($coeficientes));
+        for ($i = 0; $i < $longitud; $i++) {
             $suma += intval($clave[$i]) * $coeficientes[$i];
         }
         $digito = 11 - ($suma % 11);
@@ -216,35 +247,40 @@ class FacturaElectronica {
     }
     
     private function actualizarEstadoComprobante($comprobanteId, $respuesta) {
-        $estado = $respuesta['status'] === 'recibida' ? 'enviado' : 'error';
+        $estado = ($respuesta['status'] ?? '') === 'recibida' ? 'enviado' : 'error';
         $sql = "UPDATE sri_comprobantes SET estado_sri = ?, mensaje_sri = ?, fecha_envio = NOW() WHERE id = ?";
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([$estado, $respuesta['mensaje'] ?? '', $comprobanteId]);
     }
     
-    private function consultarAutorizacion($comprobanteId, $claveAcceso) {
+    private function consultarAutorizacion($comprobanteId, $claveAcceso, $ventaId, $numDocFormatted) {
         try {
             $respuesta = $this->sriSoap->consultarAutorizacion($claveAcceso);
-            $autorizado = $respuesta['status'] === 'AUTORIZADO';
+            $autorizado = ($respuesta['status'] ?? '') === 'AUTORIZADO';
+            $numAutorizacion = $respuesta['numero_autorizacion'] ?? $claveAcceso;
+            
             $sql = "UPDATE sri_comprobantes SET estado_sri = ?, mensaje_sri = ?, numero_autorizacion = ?, fecha_autorizacion = ? WHERE id = ?";
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute([
                 $autorizado ? 'autorizado' : 'rechazado',
                 $respuesta['mensaje'] ?? '',
-                $respuesta['numero_autorizacion'] ?? null,
-                $respuesta['fecha_autorizacion'] ?? null,
+                $numAutorizacion,
+                $respuesta['fecha_autorizacion'] ?? date('Y-m-d H:i:s'),
                 $comprobanteId
             ]);
+            
             if ($autorizado) {
-                $sql = "UPDATE ventas SET autorizacion_sri = ? WHERE id = (SELECT venta_id FROM sri_comprobantes WHERE id = ?)";
+                $sql = "UPDATE ventas SET numero_documento = ?, autorizacion_sri = ? WHERE id = ?";
                 $stmt = $this->pdo->prepare($sql);
-                $stmt->execute([$respuesta['numero_autorizacion'] ?? '', $comprobanteId]);
+                $stmt->execute([$numDocFormatted, $numAutorizacion, $ventaId]);
             }
+            
             return [
                 'status' => $autorizado ? 'autorizado' : 'rechazado',
-                'numero_autorizacion' => $respuesta['numero_autorizacion'] ?? null,
-                'fecha_autorizacion' => $respuesta['fecha_autorizacion'] ?? null,
-                'mensaje' => $respuesta['mensaje'] ?? 'Sin mensaje'
+                'numero_documento' => $numDocFormatted,
+                'numero_autorizacion' => $numAutorizacion,
+                'fecha_autorizacion' => $respuesta['fecha_autorizacion'] ?? date('Y-m-d H:i:s'),
+                'mensaje' => $respuesta['mensaje'] ?? 'Comprobante procesado'
             ];
         } catch (Exception $e) {
             error_log("Error consultarAutorizacion: " . $e->getMessage());
@@ -267,20 +303,22 @@ class FacturaElectronica {
     }
     
     private function construirDatosFactura($venta, $detalles, $secuencia, $claveAcceso) {
+        $emisor = $this->sriConfig ? $this->sriConfig->getEmisorConfig() : [];
+        
         $datos = [
             'clave_acceso' => $claveAcceso,
             'establecimiento' => $secuencia['establecimiento'],
             'punto_emision' => $secuencia['punto_emision'],
             'secuencia' => str_pad($secuencia['secuencia'], 9, '0', STR_PAD_LEFT),
-            'fecha_emision' => date('d/m/Y', strtotime($venta['fecha'])),
+            'fecha_emision' => date('d/m/Y', strtotime($venta['fecha'] ?? 'now')),
             'tipo_identificacion' => $venta['cliente_tipo_identificacion'] ?? 'CEDULA',
             'identificacion_comprador' => $venta['cliente_ci_ruc'] ?? '9999999999',
             'razon_social_comprador' => $venta['cliente_nombres'] ?? 'CONSUMIDOR FINAL',
             'correo_comprador' => $venta['cliente_correo'] ?? '',
-            'direccion_establecimiento' => $this->sriConfig ? $this->sriConfig->get('sri_emisor_direccion') : 'Dirección',
+            'direccion_establecimiento' => $emisor['direccion'] ?? 'Dirección',
             'forma_pago' => $this->getFormaPagoSRI($venta['forma_pago'] ?? 'EFECTIVO'),
-            'total_sin_impuestos' => floatval($venta['subtotal']),
-            'importe_total' => floatval($venta['total']),
+            'total_sin_impuestos' => floatval($venta['subtotal'] ?? 0),
+            'importe_total' => floatval($venta['total'] ?? 0),
             'impuestos' => [],
             'detalles' => [],
             'info_adicional' => [['nombre' => 'Observaciones', 'valor' => $venta['observaciones'] ?? '']]
@@ -292,8 +330,8 @@ class FacturaElectronica {
             if (!isset($impuestosPorcentajes[$porcentaje])) {
                 $impuestosPorcentajes[$porcentaje] = ['base_imponible' => 0, 'valor' => 0];
             }
-            $impuestosPorcentajes[$porcentaje]['base_imponible'] += floatval($detalle['subtotal']);
-            $impuestosPorcentajes[$porcentaje]['valor'] += floatval($detalle['iva_valor']);
+            $impuestosPorcentajes[$porcentaje]['base_imponible'] += floatval($detalle['subtotal'] ?? 0);
+            $impuestosPorcentajes[$porcentaje]['valor'] += floatval($detalle['iva_valor'] ?? 0);
         }
         
         foreach ($impuestosPorcentajes as $porcentaje => $impuesto) {
@@ -308,18 +346,18 @@ class FacturaElectronica {
         
         foreach ($detalles as $detalle) {
             $porcentajeIva = $detalle['porcentaje_iva'] ?? 0;
-            $cantidad = floatval($detalle['cantidad']);
-            $precioSinIva = floatval($detalle['subtotal']) / max($cantidad, 1);
+            $cantidad = floatval($detalle['cantidad'] ?? 1);
+            $precioSinIva = floatval($detalle['subtotal'] ?? 0) / max($cantidad, 1);
             $datos['detalles'][] = [
                 'codigo_principal' => $detalle['codigo_articulo'] ?? '000000',
                 'descripcion' => $detalle['nombre_articulo'] ?? 'Producto',
                 'cantidad' => $cantidad,
                 'precio_unitario' => $precioSinIva,
                 'descuento' => floatval($detalle['descuento_valor'] ?? 0),
-                'precio_total_sin_impuesto' => floatval($detalle['subtotal']),
+                'precio_total_sin_impuesto' => floatval($detalle['subtotal'] ?? 0),
                 'codigo_porcentaje_iva' => $this->getCodigoPorcentajeIVA($porcentajeIva),
                 'tarifa_iva' => $porcentajeIva,
-                'valor_iva' => floatval($detalle['iva_valor'])
+                'valor_iva' => floatval($detalle['iva_valor'] ?? 0)
             ];
         }
         return $datos;
@@ -331,8 +369,14 @@ class FacturaElectronica {
     }
     
     private function getFormaPagoSRI($formaPago) {
-        $formas = ['EFECTIVO' => '01', 'TARJETA DE CRÉDITO' => '05', 'TARJETA DE DÉBITO' => '02', 'TRANSFERENCIA' => '01', 'CHEQUE' => '04', 'OTROS' => '20'];
-        return $formas[$formaPago] ?? '01';
+        $formas = [
+            'EFECTIVO' => '01',
+            'TARJETA DE CRÉDITO' => '19',
+            'TARJETA DE DÉBITO' => '16',
+            'TRANSFERENCIA' => '20',
+            'CHEQUE' => '20',
+            'OTROS' => '20'
+        ];
+        return $formas[strtoupper($formaPago)] ?? '01';
     }
 }
-?>

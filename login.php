@@ -114,14 +114,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 2px; 
-            border: 1.5px solid rgba(255,255,255,0.5); 
+            padding: 1px; 
+            border: 1px solid rgba(255,255,255,0.4); 
             box-shadow: 0 4px 12px rgba(0,0,0,0.15);
         }
 
         .logo-circle img {
-            max-width: 96%;
-            max-height: 96%;
+            max-width: 98%;
+            max-height: 98%;
             object-fit: contain;
         }
 

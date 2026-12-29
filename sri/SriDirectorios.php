@@ -12,7 +12,9 @@ class SriDirectorios {
     private $logsDir;
     
     public function __construct() {
-        $this->baseDir = $_SERVER['DOCUMENT_ROOT'] . '/DOCUMENTOSRI/';
+        // Se define la ruta dentro de la raíz de la aplicación (zoe_php/DOCUMENTOSRI/)
+        $this->baseDir = dirname(__DIR__) . '/DOCUMENTOSRI/';
+        
         $this->xmlEnviadosDir = $this->baseDir . 'XML/ENVIADOS/';
         $this->xmlRecibidosDir = $this->baseDir . 'XML/RECIBIDOS/';
         $this->firmasDir = $this->baseDir . 'FIRMAS/';

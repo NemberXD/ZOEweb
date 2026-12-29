@@ -34,7 +34,7 @@ $anio = date('Y');
 <footer class="main-footer">
     <div class="footer-content">
         <p class="footer-text-ist">
-            ZOE FACTURACIÓN ELECTRÓNICA Ver. 0.8.13
+            ZOE FACTURACIÓN ELECTRÓNICA Ver. 0.8.20
         </p>
         <p class="footer-credits">
             &copy; <?php echo $anio; ?> DieDay Soft. | Zoe and DieDay Soft. are registered trademarks of Diego Darquea</strong>

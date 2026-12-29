@@ -69,8 +69,16 @@ try {
     }
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['accion'] === 'guardar_venta') {
-        if (ob_get_level()) ob_clean(); // ← Limpia cualquier salida anterior o warnings
+        ini_set('display_errors', 0);
+        error_reporting(E_ALL);
+
+        while (ob_get_level()) {
+            ob_end_clean();
+        }
+        ob_start();
+
         header('Content-Type: application/json');
+
         try {
             $pdo->beginTransaction();
             
@@ -167,16 +175,16 @@ try {
             $ventaId = $pdo->lastInsertId();
             
             foreach ($detalleCalculado as $itemData) {
-            $item = $itemData['item'];
-            $precioConIva = $item['precioConIva'];
-            $cantidad = $item['cantidad'];
-            $porcIva = $item['porcIva'];
-            $descuentoPorc = $item['descuentoPorc'] ?? 0; // ← Asegurar que esté definido
-            $articuloId = $item['id'];
-    
-            $subtotalItem = $itemData['subtotalItem'];
-            $ivaItem = $itemData['ivaItem'];
-            $descuentoValor = $subtotalItem * ($descuentoPorc / 100);
+                $item = $itemData['item'];
+                $precioConIva = $item['precioConIva'];
+                $cantidad = $item['cantidad'];
+                $porcIva = $item['porcIva'];
+                $descuentoPorc = $item['descuentoPorc'] ?? 0;
+                $articuloId = $item['id'];
+        
+                $subtotalItem = $itemData['subtotalItem'];
+                $ivaItem = $itemData['ivaItem'];
+                $descuentoValor = $subtotalItem * ($descuentoPorc / 100);
                 
                 $stmt = $pdo->prepare("
                     INSERT INTO detalle_ventas (
@@ -222,25 +230,81 @@ try {
                 }
             }
             
-            $tipoDoc = strtoupper($tipo_documento);
-            $fechaDoc = date('Ymd');
-            $secuencial = str_pad($ventaId, 9, '0', STR_PAD_LEFT);
-            $numero_documento = $tipoDoc . '-' . $fechaDoc . '-' . $secuencial;
             $factura_electronica = null;
             $sriInfo = null;
 
-            if ($tipo_documento === 'factura') {
-                if (!class_exists('SriException')) {
-                    class SriException extends Exception {}
-                }
+            // ============================================================
+            // OBTENER ESTABLECIMIENTO Y PUNTO DE EMISIÓN DIRECTAMENTE DE empresa
+            // ============================================================
+            $stmtEmpresa = $pdo->query("SELECT establecimiento, punto_emision FROM empresa LIMIT 1");
+            $empresaRow = $stmtEmpresa->fetch();
+            if ($empresaRow) {
+                $establecimiento = str_pad($empresaRow['establecimiento'], 3, '0', STR_PAD_LEFT);
+                $punto_emision   = str_pad($empresaRow['punto_emision'], 3, '0', STR_PAD_LEFT);
+                // Log para depuración (puedes comentar después de verificar)
+                error_log("ESTABLECIMIENTO: $establecimiento, PUNTO_EMISION: $punto_emision");
+            } else {
+                throw new Exception("No se encontraron los datos de establecimiento y punto_emision en la tabla empresa. Verifique que la tabla tenga esos campos y valores.");
+            }
 
+            // Definir tipo de comprobante (ej: 'factura')
+            $tipoComprobante = !empty($tipo_documento) ? strtolower($tipo_documento) : 'factura';
+
+            // Consultar la secuencia activa usando los valores reales de la empresa
+            $stmtSec = $pdo->prepare("
+                SELECT id, secuencia_actual, secuencia_fin 
+                FROM sri_secuencias 
+                WHERE establecimiento = ? 
+                  AND punto_emision = ? 
+                  AND tipo_comprobante = ? 
+                  AND estado = 'activo'
+                LIMIT 1 
+                FOR UPDATE
+            ");
+            $stmtSec->execute([$establecimiento, $punto_emision, $tipoComprobante]);
+            $secuenciaData = $stmtSec->fetch();
+
+            if ($secuenciaData) {
+                // Formatear a 9 dígitos
+                $secuencial = str_pad($secuenciaData['secuencia_actual'], 9, '0', STR_PAD_LEFT);
+                $numero_documento = $establecimiento . '-' . $punto_emision . '-' . $secuencial;
+
+                // Incrementar secuencia_actual
+                $nuevaSecuencia = $secuenciaData['secuencia_actual'] + 1;
+                
+                if ($nuevaSecuencia > $secuenciaData['secuencia_fin']) {
+                    $stmtUpd = $pdo->prepare("UPDATE sri_secuencias SET secuencia_actual = ?, estado = 'agotado' WHERE id = ?");
+                } else {
+                    $stmtUpd = $pdo->prepare("UPDATE sri_secuencias SET secuencia_actual = ? WHERE id = ?");
+                }
+                $stmtUpd->execute([$nuevaSecuencia, $secuenciaData['id']]);
+
+            } else {
+                // Si no hay secuencia configurada, usar el ID de venta como respaldo
+                $secuencial = str_pad($ventaId, 9, '0', STR_PAD_LEFT);
+                $numero_documento = $establecimiento . '-' . $punto_emision . '-' . $secuencial;
+                error_log("NO HAY SECUENCIA ACTIVA PARA $establecimiento-$punto_emision, USANDO RESPALDO: $numero_documento");
+            }
+
+            // ============================================================
+            // Fin de la corrección de numeración
+            // ============================================================
+
+            if ($tipo_documento === 'factura') {
                 try {
-                    require_once __DIR__ . '/sri/exceptions/SriException.php';
-                    require_once __DIR__ . '/sri/SriConfig.php';
-                    require_once __DIR__ . '/sri/SriAuth.php';
-                    require_once __DIR__ . '/sri/SriXmlGenerator.php';
-                    require_once __DIR__ . '/sri/SriSoapClient.php';
-                    require_once __DIR__ . '/sri/FacturaElectronica.php';
+                    // Cargar clases de facturación electrónica (si existen)
+                    if (file_exists(__DIR__ . '/sri/exceptions/SriException.php')) {
+                        require_once __DIR__ . '/sri/exceptions/SriException.php';
+                    }
+                    if (!class_exists('SriException')) {
+                        class SriException extends Exception {}
+                    }
+
+                    if (file_exists(__DIR__ . '/sri/SriConfig.php')) require_once __DIR__ . '/sri/SriConfig.php';
+                    if (file_exists(__DIR__ . '/sri/SriAuth.php')) require_once __DIR__ . '/sri/SriAuth.php';
+                    if (file_exists(__DIR__ . '/sri/SriXmlGenerator.php')) require_once __DIR__ . '/sri/SriXmlGenerator.php';
+                    if (file_exists(__DIR__ . '/sri/SriSoapClient.php')) require_once __DIR__ . '/sri/SriSoapClient.php';
+                    if (file_exists(__DIR__ . '/sri/FacturaElectronica.php')) require_once __DIR__ . '/sri/FacturaElectronica.php';
 
                     if (!class_exists('FacturaElectronica')) {
                         throw new Exception("La clase FacturaElectronica no se pudo cargar.");
@@ -254,9 +318,12 @@ try {
                     $stmtSri->execute([$ventaId]);
                     $sriInfo = $stmtSri->fetch();
 
-                    if (isset($factura_electronica['numero_autorizacion']) && !empty($factura_electronica['numero_autorizacion'])) {
-                        $numero_documento = $factura_electronica['numero_autorizacion'];
-                    }
+                    // NO SOBREESCRIBIMOS $numero_documento con el resultado de FacturaElectronica
+                    // porque ya lo generamos correctamente. Solo lo usamos si el sistema de facturación
+                    // devuelve un número diferente (por ejemplo, si la autorización incluye otro número,
+                    // pero normalmente debe ser el mismo).
+                    // Si la clase FacturaElectronica devuelve un número, lo ignoramos para mantener el nuestro.
+                    // Si se requiere usar el de la facturación, se podría hacer, pero por ahora lo dejamos fijo.
 
                 } catch (\Throwable $e) {
                     $errorMsg = $e->getMessage();
@@ -278,7 +345,8 @@ try {
                         ");
                         $stmtError->execute([$ventaId, $errorMsg]);
                     } catch (\Exception $e2) {
-                        }
+                        // Ignorar errores en el registro del error
+                    }
 
                     error_log("Error en facturación electrónica: " . $errorMsg);
                     error_log("Stack trace: " . $e->getTraceAsString());
@@ -292,6 +360,8 @@ try {
                     ];
                 }
             }
+
+            // Actualizar la venta con el número de documento generado
             $stmt = $pdo->prepare("UPDATE ventas SET numero_documento = ? WHERE id = ?");
             $stmt->execute([$numero_documento, $ventaId]);
             
@@ -321,19 +391,33 @@ try {
             }
             
             $response_data['es_factura'] = ($tipo_documento === 'factura');
-            
-            echo json_encode($response_data);
+
+            if (ob_get_level()) ob_clean();
+
+            $json_output = json_encode($response_data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+
+            if ($json_output === false) {
+                echo json_encode([
+                    'status' => 'error',
+                    'message' => 'Error al codificar JSON: ' . json_last_error_msg()
+                ]);
+            } else {
+                echo $json_output;
+            }
             
         } catch (\Throwable $e) {
-        $pdo->rollBack();
-        if (ob_get_level()) ob_clean(); 
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            if (ob_get_level()) ob_clean(); 
             echo json_encode([
-            'status' => 'error', 
-            'message' => 'Error al guardar la venta: ' . $e->getMessage()
+                'status' => 'error', 
+                'message' => 'Error al guardar la venta: ' . $e->getMessage() . ' en la línea ' . $e->getLine()
             ]);
         }
-    exit;
+        exit;
     }
+
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['accion'] === 'generar_recibo') {
         if (ob_get_level()) ob_end_clean();
         header('Content-Type: application/json');
